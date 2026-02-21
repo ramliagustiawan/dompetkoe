@@ -6,11 +6,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>DompetKu - Catatan Keuangan</title>
 
-    <!-- Link ke Manifest Fisik (Memperbaiki Install Prompt) -->
     <link rel="manifest" href="/manifest.json">
     <meta name="theme-color" content="#3b82f6">
-    <link rel="apple-touch-icon"...>
-    
+    <link rel="apple-touch-icon" href="/icon-192.png">
+
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -89,6 +88,22 @@
                 <p id="toast-msg" class="text-xs text-gray-500 dark:text-gray-400">Pesan notifikasi.</p>
             </div>
         </div>
+    </div>
+
+    <!-- PWA UPDATE BANNER (BARU) -->
+    <div id="update-banner"
+        class="hidden fixed top-4 left-1/2 transform -translate-x-1/2 w-[90%] md:w-[400px] bg-yellow-500 text-white rounded-2xl shadow-2xl p-4 z-[80] flex justify-between items-center transition-transform duration-500 -translate-y-[150%]">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-white/20 rounded-full flex items-center justify-center">
+                <i class="fas fa-sync-alt animate-spin text-xl"></i>
+            </div>
+            <div class="text-left">
+                <p class="font-bold text-sm">Versi Baru Tersedia!</p>
+                <p class="text-xs text-yellow-100">Ada fitur baru, perbarui sekarang.</p>
+            </div>
+        </div>
+        <button id="btn-update-app"
+            class="px-4 py-2 rounded-lg bg-white text-yellow-600 hover:bg-gray-100 text-xs font-bold shadow-md transition">Perbarui</button>
     </div>
 
     <!-- PWA INSTALL BANNER -->
@@ -668,47 +683,64 @@
             const link = document.createElement("a"); link.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' })); link.download = `Data_DompetKu_${new Date().toISOString().split('T')[0]}.csv`; document.body.appendChild(link); link.click(); document.body.removeChild(link);
         });
 
-        // --- SERVICE WORKER & PWA INSTALL PROMPT LOGIC ---
-        // Registering SW using the physical file
+        // --- SERVICE WORKER, INSTALL PROMPT & AUTO UPDATE LOGIC ---
+        let newWorker;
+        const updateBanner = document.getElementById('update-banner');
+        const btnUpdateApp = document.getElementById('btn-update-app');
+
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw.js').catch(err => console.log('SW fail: ', err));
+                navigator.serviceWorker.register('/sw.js').then(reg => {
+                    // Deteksi jika ada update Service Worker yang ditemukan
+                    reg.addEventListener('updatefound', () => {
+                        newWorker = reg.installing;
+                        newWorker.addEventListener('statechange', () => {
+                            // Jika SW baru sudah terinstal tapi masih menunggu
+                            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                                // Tampilkan Banner Update Warna Kuning
+                                updateBanner.classList.remove('hidden');
+                                setTimeout(() => updateBanner.classList.remove('-translate-y-[150%]'), 100);
+                            }
+                        });
+                    });
+                }).catch(err => console.log('SW fail: ', err));
+
+                // Jika Service worker berubah (karena update), otomatis reload halaman
+                let refreshing;
+                navigator.serviceWorker.addEventListener('controllerchange', () => {
+                    if (refreshing) return;
+                    refreshing = true;
+                    window.location.reload();
+                });
             });
         }
 
-        // ONE-CLICK INSTALL LOGIC
+        // Ketika tombol "Perbarui" di klik
+        btnUpdateApp.addEventListener('click', () => {
+            if (newWorker) {
+                // Kirim pesan ke SW baru untuk melompati fase menunggu
+                newWorker.postMessage({ type: 'SKIP_WAITING' });
+            }
+            updateBanner.classList.add('-translate-y-[150%]');
+            setTimeout(() => updateBanner.classList.add('hidden'), 500);
+        });
+
+        // ONE-CLICK INSTALL LOGIC (TETAP ADA)
         let deferredPrompt;
         const installBanner = document.getElementById('install-banner');
-
-        // Mencegah mini-infobar default dan menyimpan event
         window.addEventListener('beforeinstallprompt', (e) => {
-            e.preventDefault();
-            deferredPrompt = e;
+            e.preventDefault(); deferredPrompt = e;
             installBanner.classList.remove('hidden');
             setTimeout(() => installBanner.classList.remove('translate-y-[150%]'), 100);
         });
-
         document.getElementById('btn-install-close').addEventListener('click', () => {
-            installBanner.classList.add('translate-y-[150%]');
-            setTimeout(() => installBanner.classList.add('hidden'), 500);
+            installBanner.classList.add('translate-y-[150%]'); setTimeout(() => installBanner.classList.add('hidden'), 500);
         });
-
         document.getElementById('btn-install-app').addEventListener('click', async () => {
-            installBanner.classList.add('translate-y-[150%]');
-            setTimeout(() => installBanner.classList.add('hidden'), 500);
-
-            if (deferredPrompt) {
-                deferredPrompt.prompt();
-                const { outcome } = await deferredPrompt.userChoice;
-                if (outcome === 'accepted') console.log('User mengizinkan instalasi');
-                deferredPrompt = null;
-            }
+            installBanner.classList.add('translate-y-[150%]'); setTimeout(() => installBanner.classList.add('hidden'), 500);
+            if (deferredPrompt) { deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; }
         });
-
-        window.addEventListener('appinstalled', () => {
-            deferredPrompt = null;
-            showToast("Berhasil", "Aplikasi berhasil di-install ke HP Anda!");
-        });
+        window.addEventListener('appinstalled', () => { deferredPrompt = null; showToast("Berhasil", "Aplikasi di-install!"); });
 
         initAuth();
 
